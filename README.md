@@ -14,7 +14,9 @@ All operations are managed through the **`kagent-cluster`** command-line tool:
 
 - `create-cluster` - Create a new kind cluster
 - `install-kagent` - Install kagent in the cluster
-- `install-resource-agent` - Deploy the k8s-resource-agent
+- `install-agent [name]` - Deploy an agent (list available if no name)
+- `install-resource-agent` - Deploy the basic k8s-resource-agent (legacy)
+- `list-agents` - List all available agent examples
 - `install-test-resources` - Deploy test resources (nginx, redis, etc.)
 - `verify` - Verify the setup and show status
 - `watch` - Watch kagent pods (like kubectl get pods -w)
@@ -38,8 +40,9 @@ All operations are managed through the **`kagent-cluster`** command-line tool:
 # 3. Deploy test resources
 ./kagent-cluster install-test-resources
 
-# 4. Deploy your agent
-./kagent-cluster install-resource-agent
+# 4. Deploy an agent (list available agents first)
+./kagent-cluster list-agents
+./kagent-cluster install-agent 01-basic-k8s-resource
 
 # 5. Verify everything
 ./kagent-cluster verify
@@ -64,55 +67,78 @@ All operations are managed through the **`kagent-cluster`** command-line tool:
 
 Run `./kagent-cluster status` to see current cluster state, or `./kagent-cluster verify` for detailed verification.
 
-## 📁 Project Files
+## 📁 Project Structure
 
 - **`kagent-cluster`** - ⭐ **Main CLI tool** - Unified command-line interface for all operations
-- **`k8s-resource-agent.yaml`** - Simple Kubernetes resource query agent
-- **`test-resources.yaml`** - Test resources (nginx, redis, configmaps) to verify agent works
+- **`agents/`** - 📚 **Agent Examples** - Structured examples of different agent types
+  - `01-basic-k8s-resource/` - Basic Kubernetes resource query agent
+  - `02-mcp-tools/` - Custom MCP tools integration
+  - `03-http-tools/` - HTTP tools for external APIs
+  - `04-multi-agent/` - Multi-agent system with A2A communication
+  - `05-advanced-workflow/` - Advanced workflow automation
+- **`test-resources.yaml`** - Test resources (nginx, redis, configmaps) to verify agents
 - **`.env`** - API key storage (git-ignored, auto-loaded by CLI)
 - **`SETUP-GUIDE.md`** - Complete detailed setup guide with troubleshooting
 - **`QUICK-START.md`** - Quick start guide
 
-### Legacy Scripts (deprecated, use `kagent-cluster` instead)
+## 🤖 Agent Examples
 
-- `install-kagent.sh` → Use `./kagent-cluster install-kagent`
-- `verify-agent.sh` → Use `./kagent-cluster verify`
-- `setup-kind-cluster.sh` → Use `./kagent-cluster create-cluster`
+This project includes **5 different agent examples** organized in the `agents/` directory, each demonstrating different capabilities:
 
-## 🤖 Simple Agent: Kubernetes Resource Query Agent
+### Quick Overview
 
-The `k8s-resource-agent.yaml` defines a simple agent that can:
-- List pods, deployments, services, and other Kubernetes resources
-- Get information about available API resources in the cluster
-- Answer questions about cluster state
-- Query resources across different namespaces
+1. **[01 - Basic Kubernetes Resource Agent](agents/01-basic-k8s-resource/)** 
+   - Simplest example - basic K8s resource queries
+   - Perfect starting point
 
-### Example Questions to Ask
+2. **[02 - Custom MCP Tools Agent](agents/02-mcp-tools/)**
+   - Extend agents with custom MCP tools
+   - Multiple MCP server integration
 
-Once the agent is deployed and you're in the dashboard, try asking:
+3. **[03 - HTTP Tools Agent](agents/03-http-tools/)**
+   - Call external APIs and services
+   - HTTP-based integrations
 
-**Basic Queries:**
-- "What pods are running in the cluster?"
-- "List all deployments in the test-app namespace"
-- "What services are available?"
-- "Show me all namespaces"
+4. **[04 - Multi-Agent System (A2A)](agents/04-multi-agent/)**
+   - Agent-to-agent communication
+   - Coordinated multi-agent workflows
 
-**More Specific:**
-- "How many pods are running in the default namespace?"
-- "What API resources are available in this cluster?"
-- "Tell me about the nginx deployment"
-- "What's the status of pods in the test-app namespace?"
+5. **[05 - Advanced Workflow Agent](agents/05-advanced-workflow/)**
+   - Complex multi-step workflows
+   - Automation and conditional logic
 
-**Advanced:**
-- "Compare the number of pods in default namespace vs test-app namespace"
+### Explore Agents
+
+```bash
+# List all available agents
+./kagent-cluster list-agents
+
+# View agent details
+cat agents/01-basic-k8s-resource/README.md
+
+# Deploy an agent
+./kagent-cluster install-agent 01-basic-k8s-resource
+```
+
+See **[agents/README.md](agents/README.md)** for detailed documentation on all agent examples.
 
 ## Learning Path
 
-1. **Start Simple**: Use the provided `k8s-resource-agent.yaml` to understand basic agent configuration
-2. **Explore Tools**: Check what other built-in Kubernetes tools are available
-3. **Add Custom Tools**: Learn to add MCP tools or custom HTTP tools
-4. **Multi-Agent**: Explore agent-to-agent (A2A) communication
-5. **Advanced**: Build more complex workflows and automations
+1. **Start Simple** → `01-basic-k8s-resource`
+   - Understand basic agent configuration
+   - Learn about Declarative agents and MCP tools
+
+2. **Extend Tools** → `02-mcp-tools` or `03-http-tools`
+   - Add custom capabilities
+   - Understand tool integration patterns
+
+3. **Multi-Agent** → `04-multi-agent`
+   - Learn agent-to-agent communication
+   - Understand orchestration patterns
+
+4. **Advanced** → `05-advanced-workflow`
+   - Build complex workflows
+   - Implement automation
 
 ## Resources
 

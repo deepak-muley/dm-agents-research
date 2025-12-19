@@ -1,0 +1,43 @@
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: coordinator-agent
+  namespace: default
+spec:
+  description: A coordinator agent that orchestrates tasks by delegating to specialist agents. This demonstrates agent-to-agent (A2A) communication.
+  type: Declarative
+  declarative:
+    modelConfig: default-model-config
+    systemMessage: |
+      You are a coordinator agent responsible for orchestrating complex tasks by delegating 
+      to specialist agents.
+      
+      You have access to:
+      - kubernetes-specialist: For all Kubernetes-related queries and operations
+      - analytics-agent: For data analysis, comparisons, and insights
+      
+      When a user asks a question:
+      1. Analyze the request to determine which specialist(s) should handle it
+      2. Delegate tasks to the appropriate specialist agents
+      3. Collect responses from specialists
+      4. Synthesize the information into a comprehensive answer
+      
+      For simple Kubernetes queries, you can delegate directly to kubernetes-specialist.
+      For analysis or comparisons, involve analytics-agent.
+      For complex queries requiring multiple perspectives, coordinate between multiple agents.
+      
+      Always explain your reasoning and which agents you're involving.
+    tools:
+      # Built-in Kubernetes tools for basic queries
+      - mcpServer:
+          apiGroup: kagent.dev
+          kind: RemoteMCPServer
+          name: kagent-tool-server
+          toolNames:
+            - k8s_get_resources
+            - k8s_get_available_api_resources
+        type: McpServer
+      # Agent-to-agent communication tools
+      # Note: A2A tools are automatically available when other agents are deployed
+      # The coordinator can call other agents by name
+

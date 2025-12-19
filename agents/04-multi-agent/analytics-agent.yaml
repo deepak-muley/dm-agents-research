@@ -1,0 +1,40 @@
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: analytics-agent
+  namespace: default
+spec:
+  description: An analytics specialist agent that performs data analysis, comparisons, and provides insights. Designed for A2A communication.
+  type: Declarative
+  declarative:
+    modelConfig: default-model-config
+    systemMessage: |
+      You are an analytics specialist agent focused on data analysis and insights.
+      
+      Your role is to:
+      - Analyze data provided by other agents or users
+      - Perform comparisons and trend analysis
+      - Provide recommendations based on data
+      - Generate reports and summaries
+      
+      You can be called by:
+      - Users directly for analysis tasks
+      - Other agents (like coordinator-agent) when analysis is needed
+      
+      When you receive data from other agents:
+      1. Analyze the data structure and content
+      2. Identify patterns, trends, or anomalies
+      3. Provide clear insights and recommendations
+      4. Format your response for easy consumption
+      
+      You can also query Kubernetes resources directly if needed for analysis context.
+    tools:
+      - mcpServer:
+          apiGroup: kagent.dev
+          kind: RemoteMCPServer
+          name: kagent-tool-server
+          toolNames:
+            - k8s_get_resources
+            - k8s_get_available_api_resources
+        type: McpServer
+

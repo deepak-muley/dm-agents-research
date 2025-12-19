@@ -8,7 +8,8 @@ set -e
 # Configuration
 CLUSTER_NAME="${KAGENT_CLUSTER_NAME:-kagent-learning}"
 NAMESPACE="${KAGENT_NAMESPACE:-default}"
-AGENT_NAME="k8s-resource-agent"
+AGENT_NAME="k8s-resource-agent"  # Default, can be overridden
+AGENTS_DIR="agents"
 KAGENT_CLI="./bin/kagent"
 KAGENT_VERSION="v0.7.7"
 
@@ -137,21 +138,167 @@ cmd_install_kagent() {
 }
 
 cmd_install_resource_agent() {
-    echo -e "${BLUE}🤖 Installing resource agent...${NC}"
+    # Backward compatibility: use default agent if no argument
+    local agent_path="${2:-agents/01-basic-k8s-resource/k8s-resource-agent.yaml}"
+    cmd_install_agent "$agent_path"
+}
+
+cmd_install_agent() {
+    local agent_arg="${1:-}"
+    
+    if [ -z "$agent_arg" ]; then
+        echo -e "${BLUE}📋 Available Agents:${NC}"
+        echo ""
+        list_available_agents
+        echo ""
+        echo -e "${YELLOW}Usage:${NC} ./kagent-cluster install-agent <agent-name>"
+        echo ""
+        echo -e "${GREEN}Examples:${NC}"
+        echo "  ./kagent-cluster install-agent 01-basic-k8s-resource"
+        echo "  ./kagent-cluster install-agent 02-mcp-tools"
+        echo "  ./kagent-cluster install-agent 04-multi-agent"
+        exit 0
+    fi
+    
+    echo -e "${BLUE}🤖 Installing agent: ${agent_arg}${NC}"
     
     ensure_context
     
-    if [ ! -f "k8s-resource-agent.yaml" ]; then
-        echo -e "${RED}❌ k8s-resource-agent.yaml not found${NC}"
+    # Determine agent path
+    local agent_path=""
+    local agent_files=()
+    
+    # Check if it's a folder name in agents directory
+    if [ -d "${AGENTS_DIR}/${agent_arg}" ]; then
+        # Find all YAML files in the directory
+        while IFS= read -r -d '' file; do
+            if [[ "$file" == *"agent.yaml" ]] || [[ "$file" == *"-agent.yaml" ]] || [[ "$(basename "$file")" != "README.md" ]]; then
+                agent_files+=("$file")
+            fi
+        done < <(find "${AGENTS_DIR}/${agent_arg}" -name "*.yaml" -type f -print0 2>/dev/null)
+        
+        if [ ${#agent_files[@]} -eq 0 ]; then
+            echo -e "${RED}❌ No agent YAML files found in ${AGENTS_DIR}/${agent_arg}${NC}"
+            exit 1
+        fi
+        
+        echo -e "${GREEN}Found ${#agent_files[@]} agent file(s)${NC}"
+        for file in "${agent_files[@]}"; do
+            echo "  Deploying: $file"
+            kubectl apply -f "$file"
+        done
+        
+    # Check if it's a direct file path
+    elif [ -f "$agent_arg" ]; then
+        kubectl apply -f "$agent_arg"
+        
+    # Check if it's a file in agents directory
+    elif [ -f "${AGENTS_DIR}/${agent_arg}" ]; then
+        kubectl apply -f "${AGENTS_DIR}/${agent_arg}"
+        
+    else
+        echo -e "${RED}❌ Agent not found: ${agent_arg}${NC}"
+        echo ""
+        echo "Available agents:"
+        list_available_agents
         exit 1
     fi
     
-    kubectl apply -f k8s-resource-agent.yaml
-    
-    echo -e "${GREEN}✅ Agent deployed!${NC}"
+    echo -e "${GREEN}✅ Agent(s) deployed!${NC}"
     echo ""
     echo "Check status with:"
     echo "  ./kagent-cluster verify"
+    echo "  ./kagent-cluster status"
+}
+
+list_available_agents() {
+    if [ ! -d "$AGENTS_DIR" ]; then
+        echo "  No agents directory found"
+        return
+    fi
+    
+    for dir in "${AGENTS_DIR}"/*/; do
+        if [ -d "$dir" ]; then
+            local agent_name=$(basename "$dir")
+            local readme="${dir}README.md"
+            if [ -f "$readme" ]; then
+                local desc=$(head -n 1 "$readme" | sed 's/^# //')
+                echo -e "  ${GREEN}${agent_name}${NC} - ${desc}"
+            else
+                echo -e "  ${GREEN}${agent_name}${NC}"
+            fi
+        fi
+    done
+}
+
+cmd_list_agents() {
+    echo -e "${BLUE}📋 Available Agent Examples${NC}"
+    echo ""
+    list_available_agents
+    echo ""
+    echo -e "${GREEN}To install an agent:${NC}"
+    echo "  ./kagent-cluster install-agent <agent-name>"
+    echo ""
+    echo -e "${GREEN}To view agent details:${NC}"
+    echo "  cat agents/<agent-name>/README.md"
+}
+
+cmd_describe_agent() {
+    local agent_name="${1:-}"
+    
+    if [ -z "$agent_name" ]; then
+        echo -e "${RED}❌ Agent name required${NC}"
+        echo ""
+        echo "Usage: ./kagent-cluster describe-agent <agent-name>"
+        echo ""
+        echo "Available agents:"
+        kubectl get agents -n "$NAMESPACE" 2>/dev/null | tail -n +2 | awk '{print "  " $1}' || echo "  None"
+        exit 1
+    fi
+    
+    echo -e "${BLUE}📋 Describing agent: ${agent_name}${NC}"
+    echo ""
+    
+    ensure_context
+    
+    if ! kubectl get agent "$agent_name" -n "$NAMESPACE" &>/dev/null; then
+        echo -e "${RED}❌ Agent '$agent_name' not found in namespace '$NAMESPACE'${NC}"
+        echo ""
+        echo "Available agents:"
+        kubectl get agents -n "$NAMESPACE" 2>/dev/null | tail -n +2 | awk '{print "  " $1}' || echo "  None"
+        exit 1
+    fi
+    
+    kubectl describe agent "$agent_name" -n "$NAMESPACE"
+}
+
+cmd_get_agent() {
+    local agent_name="${1:-}"
+    
+    if [ -z "$agent_name" ]; then
+        echo -e "${RED}❌ Agent name required${NC}"
+        echo ""
+        echo "Usage: ./kagent-cluster get-agent <agent-name>"
+        echo ""
+        echo "Available agents:"
+        kubectl get agents -n "$NAMESPACE" 2>/dev/null | tail -n +2 | awk '{print "  " $1}' || echo "  None"
+        exit 1
+    fi
+    
+    echo -e "${BLUE}📄 Getting YAML for agent: ${agent_name}${NC}"
+    echo ""
+    
+    ensure_context
+    
+    if ! kubectl get agent "$agent_name" -n "$NAMESPACE" &>/dev/null; then
+        echo -e "${RED}❌ Agent '$agent_name' not found in namespace '$NAMESPACE'${NC}"
+        echo ""
+        echo "Available agents:"
+        kubectl get agents -n "$NAMESPACE" 2>/dev/null | tail -n +2 | awk '{print "  " $1}' || echo "  None"
+        exit 1
+    fi
+    
+    kubectl get agent "$agent_name" -n "$NAMESPACE" -o yaml
 }
 
 cmd_install_test_resources() {
@@ -199,14 +346,16 @@ cmd_verify() {
     fi
     echo ""
     
-    # Check agent
-    echo "3️⃣  Checking agent deployment..."
-    if kubectl get agent "$AGENT_NAME" -n "$NAMESPACE" &>/dev/null; then
-        echo -e "${GREEN}   ✅ Agent '$AGENT_NAME' is deployed${NC}"
-        kubectl get agent "$AGENT_NAME" -n "$NAMESPACE"
+    # Check agents
+    echo "3️⃣  Checking agent deployments..."
+    AGENT_COUNT=$(kubectl get agents -n "$NAMESPACE" --no-headers 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$AGENT_COUNT" -gt 0 ]; then
+        echo -e "${GREEN}   ✅ $AGENT_COUNT agent(s) deployed${NC}"
+        kubectl get agents -n "$NAMESPACE"
     else
-        echo -e "${YELLOW}   ⚠️  Agent not deployed${NC}"
-        echo "   Run: ./kagent-cluster install-resource-agent"
+        echo -e "${YELLOW}   ⚠️  No agents deployed${NC}"
+        echo "   Run: ./kagent-cluster install-agent <agent-name>"
+        echo "   Or:  ./kagent-cluster list-agents"
     fi
     echo ""
     
@@ -346,8 +495,12 @@ cmd_help() {
     echo -e "${GREEN}Commands:${NC}"
     echo -e "  ${YELLOW}create-cluster${NC}          Create a new kind cluster"
     echo -e "  ${YELLOW}install-kagent${NC}          Install kagent in the cluster"
-    echo -e "  ${YELLOW}install-resource-agent${NC}  Deploy the k8s-resource-agent"
+    echo -e "  ${YELLOW}install-agent${NC} [name]    Deploy an agent (list available if no name)"
+    echo -e "  ${YELLOW}install-resource-agent${NC}  Deploy the basic k8s-resource-agent (legacy)"
     echo -e "  ${YELLOW}install-test-resources${NC}  Deploy test resources (nginx, redis, etc.)"
+    echo -e "  ${YELLOW}list-agents${NC}             List all available agent examples"
+    echo -e "  ${YELLOW}describe-agent${NC} <name>   Show detailed information about an agent"
+    echo -e "  ${YELLOW}get-agent${NC} <name>         Show YAML configuration of an agent"
     echo -e "  ${YELLOW}verify${NC}                  Verify the setup and show status"
     echo -e "  ${YELLOW}watch${NC}                   Watch kagent pods (like kubectl get pods -w)"
     echo -e "  ${YELLOW}dashboard${NC}               Open the kagent dashboard"
@@ -361,15 +514,23 @@ cmd_help() {
     echo "  ./kagent-cluster create-cluster"
     echo "  ./kagent-cluster install-kagent"
     echo "  ./kagent-cluster install-test-resources"
-    echo "  ./kagent-cluster install-resource-agent"
+    echo "  ./kagent-cluster install-agent 01-basic-k8s-resource"
     echo "  ./kagent-cluster verify"
     echo "  ./kagent-cluster dashboard"
     echo ""
+    echo "  # List available agents"
+    echo "  ./kagent-cluster list-agents"
+    echo ""
+    echo "  # Install a specific agent"
+    echo "  ./kagent-cluster install-agent 02-mcp-tools"
+    echo "  ./kagent-cluster install-agent 04-multi-agent"
+    echo ""
+    echo "  # Inspect an agent"
+    echo "  ./kagent-cluster describe-agent mcp-tools-agent"
+    echo "  ./kagent-cluster get-agent mcp-tools-agent"
+    echo ""
     echo "  # Quick status check"
     echo "  ./kagent-cluster status"
-    echo ""
-    echo "  # Watch installation progress"
-    echo "  ./kagent-cluster watch"
     echo ""
     echo -e "${GREEN}Environment Variables:${NC}"
     echo "  KAGENT_CLUSTER_NAME  Cluster name (default: kagent-learning)"
@@ -388,11 +549,23 @@ main() {
         install-kagent)
             cmd_install_kagent
             ;;
+        install-agent)
+            cmd_install_agent "$2"
+            ;;
         install-resource-agent)
-            cmd_install_resource_agent
+            cmd_install_resource_agent "$@"
             ;;
         install-test-resources)
             cmd_install_test_resources
+            ;;
+        list-agents)
+            cmd_list_agents
+            ;;
+        describe-agent)
+            cmd_describe_agent "$2"
+            ;;
+        get-agent)
+            cmd_get_agent "$2"
             ;;
         verify)
             cmd_verify

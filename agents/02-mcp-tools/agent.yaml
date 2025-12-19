@@ -1,0 +1,42 @@
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: mcp-tools-agent
+  namespace: default
+spec:
+  description: An agent that demonstrates how to use custom MCP tools. This agent can use multiple MCP servers and select specific tools from each.
+  type: Declarative
+  declarative:
+    modelConfig: default-model-config
+    systemMessage: |
+      You are a helpful Kubernetes assistant agent with extended capabilities through custom MCP tools.
+      
+      You have access to:
+      1. Built-in Kubernetes tools for querying cluster resources
+      2. Custom MCP tools for extended functionality
+      
+      When users ask questions, use the appropriate tools to gather information and provide 
+      comprehensive answers. If a question requires custom functionality, use the custom MCP tools.
+      For Kubernetes-specific queries, use the built-in Kubernetes tools.
+      
+      Be clear about which tools you're using and why.
+    tools:
+      # Built-in Kubernetes tools
+      - mcpServer:
+          apiGroup: kagent.dev
+          kind: RemoteMCPServer
+          name: kagent-tool-server
+          toolNames:
+            - k8s_get_resources
+            - k8s_get_available_api_resources
+        type: McpServer
+      # Example: Custom MCP server (uncomment and configure when you have one)
+      # - mcpServer:
+      #     apiGroup: kagent.dev
+      #     kind: RemoteMCPServer
+      #     name: my-custom-mcp-server
+      #     toolNames:
+      #       - custom_tool_1
+      #       - custom_tool_2
+      #   type: McpServer
+
