@@ -1,0 +1,29 @@
+# API Keys and Secrets
+.env
+*.key
+*.secret
+api-key.txt
+secrets/
+
+# kagent CLI binary
+bin/
+
+# Kubernetes configs (may contain sensitive data)
+kubeconfig
+*.kubeconfig
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Temporary files
+*.tmp
+*.log
+

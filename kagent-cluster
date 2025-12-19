@@ -1,0 +1,428 @@
+#!/bin/bash
+
+# kagent-cluster - Unified CLI for managing kagent learning environment
+# Usage: ./kagent-cluster <command> [options]
+
+set -e
+
+# Configuration
+CLUSTER_NAME="${KAGENT_CLUSTER_NAME:-kagent-learning}"
+NAMESPACE="${KAGENT_NAMESPACE:-default}"
+AGENT_NAME="k8s-resource-agent"
+KAGENT_CLI="./bin/kagent"
+KAGENT_VERSION="v0.7.7"
+
+# Colors for output (only if terminal supports it)
+if [ -t 1 ]; then
+    RED='\033[0;31m'
+    GREEN='\033[0;32m'
+    YELLOW='\033[1;33m'
+    BLUE='\033[0;34m'
+    NC='\033[0m' # No Color
+else
+    RED=''
+    GREEN=''
+    YELLOW=''
+    BLUE=''
+    NC=''
+fi
+
+# Helper functions
+load_env() {
+    if [ -f .env ]; then
+        export $(cat .env | grep -v '^#' | xargs)
+        return 0
+    fi
+    return 1
+}
+
+check_prerequisites() {
+    local missing=()
+    
+    if ! command -v kind &> /dev/null; then
+        missing+=("kind")
+    fi
+    if ! command -v kubectl &> /dev/null; then
+        missing+=("kubectl")
+    fi
+    if ! command -v helm &> /dev/null; then
+        missing+=("helm")
+    fi
+    
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo -e "${RED}❌ Missing prerequisites: ${missing[*]}${NC}"
+        echo "Please install them first:"
+        for cmd in "${missing[@]}"; do
+            echo "  brew install $cmd"
+        done
+        exit 1
+    fi
+}
+
+ensure_kagent_cli() {
+    if [ ! -f "$KAGENT_CLI" ]; then
+        echo -e "${YELLOW}📥 Downloading kagent CLI...${NC}"
+        mkdir -p bin
+        curl -L "https://cr.kagent.dev/${KAGENT_VERSION}/kagent-darwin-amd64" -o "$KAGENT_CLI"
+        chmod +x "$KAGENT_CLI"
+        echo -e "${GREEN}✅ kagent CLI downloaded${NC}"
+    fi
+}
+
+ensure_context() {
+    if ! kubectl config current-context &>/dev/null; then
+        if kubectl config get-contexts | grep -q "kind-${CLUSTER_NAME}"; then
+            kubectl config use-context "kind-${CLUSTER_NAME}" &>/dev/null
+        fi
+    fi
+}
+
+# Commands
+cmd_create_cluster() {
+    echo -e "${BLUE}🚀 Creating kind cluster: ${CLUSTER_NAME}${NC}"
+    
+    check_prerequisites
+    
+    if kind get clusters | grep -q "^${CLUSTER_NAME}$"; then
+        echo -e "${YELLOW}⚠️  Cluster ${CLUSTER_NAME} already exists${NC}"
+        read -p "Delete and recreate? (y/n) " -n 1 -r
+        echo
+        if [[ $REPLY =~ ^[Yy]$ ]]; then
+            kind delete cluster --name "$CLUSTER_NAME"
+        else
+            echo "Using existing cluster"
+            return 0
+        fi
+    fi
+    
+    kind create cluster --name "$CLUSTER_NAME"
+    kubectl config use-context "kind-${CLUSTER_NAME}" &>/dev/null || true
+    
+    echo -e "${GREEN}✅ Cluster created successfully!${NC}"
+    echo ""
+    echo "Next steps:"
+    echo "  ./kagent-cluster install-kagent"
+    echo "  ./kagent-cluster install-resource-agent"
+}
+
+cmd_install_kagent() {
+    echo -e "${BLUE}📦 Installing kagent...${NC}"
+    
+    check_prerequisites
+    ensure_kagent_cli
+    ensure_context
+    
+    if ! load_env; then
+        echo -e "${RED}❌ .env file not found${NC}"
+        echo "Please create .env file with your OPENAI_API_KEY"
+        exit 1
+    fi
+    
+    if [ -z "$OPENAI_API_KEY" ]; then
+        echo -e "${RED}❌ OPENAI_API_KEY not set in .env file${NC}"
+        exit 1
+    fi
+    
+    echo -e "${GREEN}✅ Loaded API key: ${OPENAI_API_KEY:0:20}...${NC}"
+    echo ""
+    
+    echo -e "${BLUE}Installing kagent with demo profile...${NC}"
+    "$KAGENT_CLI" install --profile demo
+    
+    echo ""
+    echo -e "${GREEN}✅ Kagent installation started!${NC}"
+    echo ""
+    echo "Watch progress with:"
+    echo "  ./kagent-cluster watch"
+}
+
+cmd_install_resource_agent() {
+    echo -e "${BLUE}🤖 Installing resource agent...${NC}"
+    
+    ensure_context
+    
+    if [ ! -f "k8s-resource-agent.yaml" ]; then
+        echo -e "${RED}❌ k8s-resource-agent.yaml not found${NC}"
+        exit 1
+    fi
+    
+    kubectl apply -f k8s-resource-agent.yaml
+    
+    echo -e "${GREEN}✅ Agent deployed!${NC}"
+    echo ""
+    echo "Check status with:"
+    echo "  ./kagent-cluster verify"
+}
+
+cmd_install_test_resources() {
+    echo -e "${BLUE}🧪 Installing test resources...${NC}"
+    
+    ensure_context
+    
+    if [ ! -f "test-resources.yaml" ]; then
+        echo -e "${RED}❌ test-resources.yaml not found${NC}"
+        exit 1
+    fi
+    
+    kubectl apply -f test-resources.yaml
+    
+    echo -e "${GREEN}✅ Test resources deployed!${NC}"
+    echo ""
+    echo "Waiting for pods to be ready..."
+    sleep 5
+    kubectl get pods --all-namespaces | grep -E "nginx|redis" || true
+}
+
+cmd_verify() {
+    echo -e "${BLUE}🔍 Verifying kagent setup...${NC}"
+    echo ""
+    
+    ensure_context
+    
+    # Check cluster connection
+    echo "1️⃣  Checking cluster connection..."
+    if ! kubectl cluster-info &> /dev/null; then
+        echo -e "${RED}   ❌ Cannot connect to cluster${NC}"
+        exit 1
+    fi
+    echo -e "${GREEN}   ✅ Cluster connection OK${NC}"
+    echo ""
+    
+    # Check kagent installation
+    echo "2️⃣  Checking kagent installation..."
+    if ! kubectl get pods -n "$NAMESPACE" -l app.kubernetes.io/name=kagent-ui &>/dev/null; then
+        echo -e "${YELLOW}   ⚠️  Kagent not installed${NC}"
+        echo "   Run: ./kagent-cluster install-kagent"
+    else
+        echo -e "${GREEN}   ✅ Kagent is installed${NC}"
+        kubectl get pods -n "$NAMESPACE" | grep kagent | head -3
+    fi
+    echo ""
+    
+    # Check agent
+    echo "3️⃣  Checking agent deployment..."
+    if kubectl get agent "$AGENT_NAME" -n "$NAMESPACE" &>/dev/null; then
+        echo -e "${GREEN}   ✅ Agent '$AGENT_NAME' is deployed${NC}"
+        kubectl get agent "$AGENT_NAME" -n "$NAMESPACE"
+    else
+        echo -e "${YELLOW}   ⚠️  Agent not deployed${NC}"
+        echo "   Run: ./kagent-cluster install-resource-agent"
+    fi
+    echo ""
+    
+    # Check test resources
+    echo "4️⃣  Checking test resources..."
+    POD_COUNT=$(kubectl get pods --all-namespaces --no-headers 2>/dev/null | wc -l | tr -d ' ')
+    DEPLOYMENT_COUNT=$(kubectl get deployments --all-namespaces --no-headers 2>/dev/null | wc -l | tr -d ' ')
+    SERVICE_COUNT=$(kubectl get services --all-namespaces --no-headers 2>/dev/null | wc -l | tr -d ' ')
+    
+    echo "   Pods: $POD_COUNT"
+    echo "   Deployments: $DEPLOYMENT_COUNT"
+    echo "   Services: $SERVICE_COUNT"
+    echo ""
+    
+    # Summary
+    echo -e "${GREEN}✅ Verification complete!${NC}"
+    echo ""
+    echo "Next steps:"
+    echo "  ./kagent-cluster dashboard  # Open dashboard"
+    echo "  ./kagent-cluster test      # Run tests"
+}
+
+cmd_watch() {
+    echo -e "${BLUE}👀 Watching kagent pods...${NC}"
+    echo "Press Ctrl+C to stop"
+    echo ""
+    
+    ensure_context
+    
+    # Wait for namespace if needed
+    if ! kubectl get namespace "$NAMESPACE" &>/dev/null; then
+        echo "Waiting for namespace..."
+        while ! kubectl get namespace "$NAMESPACE" &>/dev/null; do
+            sleep 2
+        done
+    fi
+    
+    kubectl get pods -n "$NAMESPACE" -w
+}
+
+cmd_dashboard() {
+    echo -e "${BLUE}🌐 Opening kagent dashboard...${NC}"
+    
+    ensure_kagent_cli
+    ensure_context
+    
+    if ! kubectl get svc kagent-ui -n "$NAMESPACE" &>/dev/null; then
+        echo -e "${RED}❌ Kagent UI service not found${NC}"
+        echo "Make sure kagent is installed: ./kagent-cluster install-kagent"
+        exit 1
+    fi
+    
+    echo "Starting port-forward..."
+    echo "Dashboard will open in your browser"
+    echo ""
+    "$KAGENT_CLI" dashboard
+}
+
+cmd_test() {
+    echo -e "${BLUE}🧪 Testing agent capabilities...${NC}"
+    echo ""
+    
+    ensure_context
+    
+    if ! kubectl get agent "$AGENT_NAME" -n "$NAMESPACE" &>/dev/null; then
+        echo -e "${RED}❌ Agent not found${NC}"
+        echo "Deploy it first: ./kagent-cluster install-resource-agent"
+        exit 1
+    fi
+    
+    echo "Agent is ready! Here are some questions to try in the dashboard:"
+    echo ""
+    echo -e "${GREEN}Basic Queries:${NC}"
+    echo "  • What pods are running in the cluster?"
+    echo "  • List all deployments in the test-app namespace"
+    echo "  • What services are available?"
+    echo "  • Show me all namespaces"
+    echo ""
+    echo -e "${GREEN}Advanced Queries:${NC}"
+    echo "  • How many pods are in the default namespace?"
+    echo "  • What API resources are available in this cluster?"
+    echo "  • Compare the number of pods in default vs test-app namespace"
+    echo ""
+    echo "Open the dashboard with:"
+    echo "  ./kagent-cluster dashboard"
+}
+
+cmd_status() {
+    echo -e "${BLUE}📊 Cluster Status${NC}"
+    echo ""
+    
+    ensure_context
+    
+    # Cluster info
+    echo "Cluster:"
+    kubectl cluster-info | head -1
+    echo ""
+    
+    # Kagent pods
+    echo "Kagent Pods:"
+    kubectl get pods -n "$NAMESPACE" | grep kagent || echo "  None"
+    echo ""
+    
+    # Agents
+    echo "Agents:"
+    kubectl get agents -n "$NAMESPACE" 2>/dev/null || echo "  None"
+    echo ""
+    
+    # Resources
+    echo "Resources:"
+    echo "  Pods: $(kubectl get pods --all-namespaces --no-headers 2>/dev/null | wc -l | tr -d ' ')"
+    echo "  Deployments: $(kubectl get deployments --all-namespaces --no-headers 2>/dev/null | wc -l | tr -d ' ')"
+    echo "  Services: $(kubectl get services --all-namespaces --no-headers 2>/dev/null | wc -l | tr -d ' ')"
+}
+
+cmd_cleanup() {
+    echo -e "${YELLOW}🧹 Cleaning up...${NC}"
+    
+    if kind get clusters | grep -q "^${CLUSTER_NAME}$"; then
+        read -p "Delete cluster '${CLUSTER_NAME}'? (y/n) " -n 1 -r
+        echo
+        if [[ $REPLY =~ ^[Yy]$ ]]; then
+            kind delete cluster --name "$CLUSTER_NAME"
+            echo -e "${GREEN}✅ Cluster deleted${NC}"
+        fi
+    else
+        echo "No cluster found to delete"
+    fi
+}
+
+cmd_help() {
+    echo -e "${BLUE}kagent-cluster${NC} - Unified CLI for managing kagent learning environment"
+    echo ""
+    echo -e "${GREEN}Usage:${NC}"
+    echo "  ./kagent-cluster <command> [options]"
+    echo ""
+    echo -e "${GREEN}Commands:${NC}"
+    echo -e "  ${YELLOW}create-cluster${NC}          Create a new kind cluster"
+    echo -e "  ${YELLOW}install-kagent${NC}          Install kagent in the cluster"
+    echo -e "  ${YELLOW}install-resource-agent${NC}  Deploy the k8s-resource-agent"
+    echo -e "  ${YELLOW}install-test-resources${NC}  Deploy test resources (nginx, redis, etc.)"
+    echo -e "  ${YELLOW}verify${NC}                  Verify the setup and show status"
+    echo -e "  ${YELLOW}watch${NC}                   Watch kagent pods (like kubectl get pods -w)"
+    echo -e "  ${YELLOW}dashboard${NC}               Open the kagent dashboard"
+    echo -e "  ${YELLOW}test${NC}                    Show test questions for the agent"
+    echo -e "  ${YELLOW}status${NC}                  Show cluster and kagent status"
+    echo -e "  ${YELLOW}cleanup${NC}                 Delete the kind cluster"
+    echo -e "  ${YELLOW}help${NC}                    Show this help message"
+    echo ""
+    echo -e "${GREEN}Examples:${NC}"
+    echo "  # Complete setup from scratch"
+    echo "  ./kagent-cluster create-cluster"
+    echo "  ./kagent-cluster install-kagent"
+    echo "  ./kagent-cluster install-test-resources"
+    echo "  ./kagent-cluster install-resource-agent"
+    echo "  ./kagent-cluster verify"
+    echo "  ./kagent-cluster dashboard"
+    echo ""
+    echo "  # Quick status check"
+    echo "  ./kagent-cluster status"
+    echo ""
+    echo "  # Watch installation progress"
+    echo "  ./kagent-cluster watch"
+    echo ""
+    echo -e "${GREEN}Environment Variables:${NC}"
+    echo "  KAGENT_CLUSTER_NAME  Cluster name (default: kagent-learning)"
+    echo "  KAGENT_NAMESPACE     Namespace for kagent (default: default)"
+    echo ""
+}
+
+# Main command dispatcher
+main() {
+    local cmd="${1:-help}"
+    
+    case "$cmd" in
+        create-cluster)
+            cmd_create_cluster
+            ;;
+        install-kagent)
+            cmd_install_kagent
+            ;;
+        install-resource-agent)
+            cmd_install_resource_agent
+            ;;
+        install-test-resources)
+            cmd_install_test_resources
+            ;;
+        verify)
+            cmd_verify
+            ;;
+        watch)
+            cmd_watch
+            ;;
+        dashboard)
+            cmd_dashboard
+            ;;
+        test)
+            cmd_test
+            ;;
+        status)
+            cmd_status
+            ;;
+        cleanup)
+            cmd_cleanup
+            ;;
+        help|--help|-h)
+            cmd_help
+            ;;
+        *)
+            echo -e "${RED}Unknown command: $cmd${NC}"
+            echo ""
+            cmd_help
+            exit 1
+            ;;
+    esac
+}
+
+# Run main function
+main "$@"

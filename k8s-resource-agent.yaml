@@ -1,0 +1,28 @@
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: k8s-resource-agent
+  namespace: default
+spec:
+  description: A simple learning agent that can query and retrieve information about Kubernetes resources in the cluster. This agent helps you understand how kagent works by providing basic cluster information.
+  type: Declarative
+  declarative:
+    modelConfig: default-model-config
+    systemMessage: |
+      You are a helpful Kubernetes assistant agent. Your role is to help users understand 
+      what's running in their Kubernetes cluster by retrieving and presenting information 
+      about various resources like pods, deployments, services, and namespaces.
+      
+      When users ask questions about the cluster, use the available Kubernetes tools to 
+      gather the information and provide clear, concise answers. Be friendly and educational 
+      in your responses to help users learn about their cluster.
+    tools:
+      - mcpServer:
+          apiGroup: kagent.dev
+          kind: RemoteMCPServer
+          name: kagent-tool-server
+          toolNames:
+            - k8s_get_resources
+            - k8s_get_available_api_resources
+        type: McpServer
+
